@@ -61,10 +61,13 @@ fn lang_code(engine: &EngineType, code: &str) -> String {
         EngineType::Baidu => match code {
             "zh" => "zh".to_string(),
             "en" => "en".to_string(),
-            "ja" => "jp".to_string(), // 百度用 jp
-            "ko" => "kor".to_string(), // 百度用 kor
-            "es" => "spa".to_string(), // 百度用 spa
-            "ru" | "fr" | "de" | "pt" => code.to_string(),
+            "ja" => "jp".to_string(),   // 百度用 jp
+            "ko" => "kor".to_string(),  // 百度用 kor
+            "es" => "spa".to_string(),  // 百度用 spa
+            "fr" => "fra".to_string(),  // 百度用 fra（实测 fr 会 58001 INVALID_TO_PARAM）
+            "de" => "de".to_string(),
+            "pt" => "pt".to_string(),
+            "ru" => "ru".to_string(),
             _ => code.to_string(),
         },
         EngineType::Youdao => match code {
@@ -1482,8 +1485,8 @@ impl TranslationManager {
             let t = l.trim();
             if t.is_empty() || t.chars().all(|c| c.is_ascii_digit() || c.is_ascii_punctuation() || c.is_whitespace()) {
                 outs[i] = l.clone(); // 空行/纯数字符号：原样保留
-            } else if is_pure_chinese(t) {
-                outs[i] = l.clone(); // 纯中文：本来就不用翻，跳过可省请求
+            } else if is_pure_chinese(t) && is_chinese_target(to) {
+                outs[i] = l.clone(); // 只有目标本身就是中文时，纯中文才无需翻译
             } else {
                 need_translate.push(i);
             }
@@ -1537,6 +1540,11 @@ impl TranslationManager {
 /// 文本是否含拉丁字母（有英文内容可翻）
 fn has_latin_letters(s: &str) -> bool {
     s.chars().any(|c| c.is_ascii_alphabetic() || (0xC0..=0x24F).contains(&(c as u32)))
+}
+
+/// 目标语言是否就是中文（只有此时纯中文行才可跳过）
+fn is_chinese_target(to: &str) -> bool {
+    matches!(to.to_ascii_lowercase().as_str(), "zh" | "zh-chs" | "zh-hans" | "zh-cn")
 }
 
 /// 是否"纯中文"（只含汉字、中文标点、空白）——这类行不需要翻译，可跳过请求

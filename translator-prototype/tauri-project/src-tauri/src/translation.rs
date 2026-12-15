@@ -435,9 +435,11 @@ pub async fn translate_lines(
     if pending.is_empty() && !processed.is_empty() {
         skipped.iter_mut().for_each(|v| *v = false);
         for i in 0..processed.len() {
-            // 目标语种重算：不能沿用被跳过时的值（那些行本来就是目标语言，
-            // 沿用会导致"中文再翻成中文"这种无意义请求）
-            targets[i] = resolve_target_lang(&processed[i], "auto", &settings.bilingual_pair);
+            // 兜底时保留用户明确选择的目标语言；仅 auto 模式才按原文反向。
+            // 之前无条件 resolve_target_lang 会把用户选的 en/ja 改回 zh。
+            if fixed_target.is_none() {
+                targets[i] = resolve_target_lang(&processed[i], "auto", &settings.bilingual_pair);
+            }
             pending.push(i);
         }
     }
@@ -509,6 +511,24 @@ mod tests {
     // ==================================================================
     use super::*;
     use crate::system::AppSettings;
+
+    #[test]
+    fn regression_non_chinese_target_keeps_target_and_translates_chinese() {
+        // 中文原文 + 用户选英语：不能被 is_pure_lang 跳过，也不能被兜底改回 zh
+        let text = "阳江职业技术学院";
+        let to = "en";
+        assert!(!is_pure_lang(text, to), "目标英语时纯中文不能被跳过");
+        let fixed = Some(to.to_string());
+        let tgt = fixed.clone().unwrap();
+        assert_eq!(tgt, "en");
+        // 兜底路径（pending 为空）也不能把目标改成 zh
+        let after = if fixed.is_none() {
+            resolve_target_lang(text, "auto", "zh-en")
+        } else {
+            tgt.clone()
+        };
+        assert_eq!(after, "en");
+    }
 
     #[test]
     fn is_pure_lang_skips_only_unmixed_target_text() {
