@@ -78,10 +78,26 @@ fn lang_code(engine: &EngineType, code: &str) -> String {
             "ru" | "fr" | "de" | "es" | "pt" => code.to_string(),
             _ => code.to_string(),
         },
-        // 小牛与内部码一致（zh/en/ja/ko/ru/fr/de/es/pt）
-        EngineType::Niutrans => code.to_string(),
-        // 腾讯/阿里语言码与内部码基本一致（zh/en/ja/ko/ru/fr/de/es/pt）
-        EngineType::Tencent | EngineType::Ali => code.to_string(),
+        // 小牛翻译与内部码一致（zh/en/ja/ko/fr/de/es/pt/ru）
+        EngineType::Niutrans => match code {
+            "zh" | "en" | "ja" | "ko" | "ru" | "fr" | "de" | "es" | "pt" => code.to_string(),
+            _ => code.to_string(),
+        },
+        // 腾讯云 TMT 使用内部码（zh/en/ja/ko/fr/de/es/pt/ru）
+        EngineType::Tencent => code.to_string(),
+        // 阿里云翻译语言码（官方常用码；ja/ko/fr/de/es/pt/ru 与内部码一致）
+        EngineType::Ali => match code {
+            "zh" => "zh".to_string(),
+            "en" => "en".to_string(),
+            "ja" => "ja".to_string(),
+            "ko" => "ko".to_string(),
+            "ru" => "ru".to_string(),
+            "fr" => "fr".to_string(),
+            "de" => "de".to_string(),
+            "es" => "es".to_string(),
+            "pt" => "pt".to_string(),
+            _ => code.to_string(),
+        },
         EngineType::DeepL => match code {
             "zh" => "ZH".to_string(),
             "en" => "EN".to_string(),
@@ -466,6 +482,7 @@ impl DeepLEngine {
                     "PT".to_string()
                 }
             }
+            // DeepL 的未知码不做猜测：保留大写，由接口报错暴露配置问题
             _ => code.to_uppercase(),
         }
     }
@@ -560,18 +577,18 @@ impl OpenAICompatEngine {
         }
     }
 
-    fn lang_prompt(code: &str) -> &'static str {
+    fn lang_prompt(code: &str) -> String {
         match code {
-            "zh" => "Simplified Chinese",
-            "en" => "English",
-            "ja" => "Japanese",
-            "ko" => "Korean",
-            "ru" => "Russian",
-            "fr" => "French",
-            "de" => "German",
-            "es" => "Spanish",
-            "pt" => "Portuguese",
-            _ => "Chinese",
+            "zh" => "Simplified Chinese".to_string(),
+            "en" => "English".to_string(),
+            "ja" => "Japanese".to_string(),
+            "ko" => "Korean".to_string(),
+            "ru" => "Russian".to_string(),
+            "fr" => "French".to_string(),
+            "de" => "German".to_string(),
+            "es" => "Spanish".to_string(),
+            "pt" => "Portuguese".to_string(),
+            other => other.to_string(),
         }
     }
 }
@@ -875,9 +892,16 @@ impl TranslationEngine for AliEngine {
             ("SignatureMethod".to_string(), "HMAC-SHA1".to_string()),
             ("SignatureNonce".to_string(), nonce),
             ("SignatureVersion".to_string(), "1.0".to_string()),
-            ("SourceLanguage".to_string(), from.to_string()),
+            (
+                "SourceLanguage".to_string(),
+                if from == "auto" {
+                    "auto".to_string()
+                } else {
+                    lang_code(&EngineType::Ali, from)
+                },
+            ),
             ("SourceText".to_string(), text.to_string()),
-            ("TargetLanguage".to_string(), to.to_string()),
+            ("TargetLanguage".to_string(), lang_code(&EngineType::Ali, to)),
             (
                 "Timestamp".to_string(),
                 format!("{}T{:02}:{:02}:{:02}Z", Self::utc_date(now), now % 86400 / 3600, now % 3600 / 60, now % 60),
@@ -1911,6 +1935,37 @@ mod tests {
     }
 
     #[test]
+    fn regression_all_engines_language_code_mapping() {
+        use EngineType::*;
+        // 百度：ja/ko/es/fr 必须使用百度专用码
+        assert_eq!(lang_code(&Baidu, "ja"), "jp");
+        assert_eq!(lang_code(&Baidu, "ko"), "kor");
+        assert_eq!(lang_code(&Baidu, "es"), "spa");
+        assert_eq!(lang_code(&Baidu, "fr"), "fra");
+        assert_eq!(lang_code(&Baidu, "en"), "en");
+        assert_eq!(lang_code(&Baidu, "zh"), "zh");
+        // 有道
+        assert_eq!(lang_code(&Youdao, "zh"), "zh-CHS");
+        assert_eq!(lang_code(&Youdao, "en"), "en");
+        // 小牛 / 腾讯
+        assert_eq!(lang_code(&Niutrans, "ja"), "ja");
+        assert_eq!(lang_code(&Tencent, "fr"), "fr");
+        // 阿里云
+        assert_eq!(lang_code(&Ali, "zh"), "zh");
+        assert_eq!(lang_code(&Ali, "ja"), "ja");
+        assert_eq!(lang_code(&Ali, "ko"), "ko");
+        assert_eq!(lang_code(&Ali, "fr"), "fr");
+        assert_eq!(lang_code(&Ali, "pt"), "pt");
+        // DeepL
+        assert_eq!(lang_code(&DeepL, "zh"), "ZH");
+        assert_eq!(DeepLEngine::map_lang("pt", true), "PT-PT");
+        assert_eq!(DeepLEngine::map_lang("pt", false), "PT");
+        // 自定义AI：未知语言不默默回退 Chinese
+        assert_eq!(OpenAICompatEngine::lang_prompt("zh"), "Simplified Chinese".to_string());
+        assert_eq!(OpenAICompatEngine::lang_prompt("xx-YY"), "xx-YY".to_string());
+    }
+
+    #[test]
     fn test_lang_code_mapping() {
         use EngineType::*;
         // 百度特殊码
@@ -1925,6 +1980,9 @@ mod tests {
         assert_eq!(lang_code(&Niutrans, "fr"), "fr");
         assert_eq!(lang_code(&Tencent, "ru"), "ru");
         assert_eq!(lang_code(&Ali, "de"), "de");
+        assert_eq!(lang_code(&Ali, "zh"), "zh");
+        assert_eq!(lang_code(&Ali, "ja"), "ja");
+        assert_eq!(lang_code(&Ali, "fr"), "fr");
         // DeepL 大写 + 葡萄牙语目标 PT-PT
         assert_eq!(lang_code(&DeepL, "zh"), "ZH");
         assert_eq!(lang_code(&DeepL, "pt"), "PT-PT");
@@ -1952,9 +2010,9 @@ mod tests {
 
     #[test]
     fn test_openai_lang_prompt() {
-        assert_eq!(OpenAICompatEngine::lang_prompt("zh"), "Simplified Chinese");
-        assert_eq!(OpenAICompatEngine::lang_prompt("ja"), "Japanese");
-        assert_eq!(OpenAICompatEngine::lang_prompt("未知码"), "Chinese");
+        assert_eq!(OpenAICompatEngine::lang_prompt("zh"), "Simplified Chinese".to_string());
+        assert_eq!(OpenAICompatEngine::lang_prompt("ja"), "Japanese".to_string());
+        assert_eq!(OpenAICompatEngine::lang_prompt("未知码"), "未知码".to_string());
     }
 
     #[test]
