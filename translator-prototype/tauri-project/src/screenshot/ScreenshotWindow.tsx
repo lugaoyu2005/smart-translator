@@ -33,6 +33,12 @@ interface Block {
   translation: string;
   /** true = 该块本身就是目标语言，不翻译也不铺覆盖块（保留原样） */
   skipOverlay?: boolean;
+  /**
+   * 原文字号（px）：取自该组 OCR 行高的中位数。
+   * 覆盖层默认就用这个字号，保证"与原字体一样大"；
+   * 只有在它明显放不下时才按块宽/块高收缩。
+   */
+  sourceFontPx?: number;
 }
 
 interface EngineInfo {
@@ -154,7 +160,12 @@ function fitFontSize(
   blockW: number,
   blockH: number,
   /** 严格对齐模式：字号饱和填满（行距上限放宽到 2.0，不留余量） */
-  saturated = false
+  saturated = false,
+  /**
+   * 原文字号（px）。传了就**优先用它**，只有它在块内放不下时才逐步收缩。
+   * 这是"覆盖层字体与原文一致"的关键：不再从"块能塞多大"反推字号。
+   */
+  preferredSize?: number
 ): { size: number; lineHeight: number } {
   const fallback = { size: 14, lineHeight: 1.3 };
   const t = (text || "").trim();
@@ -212,20 +223,46 @@ function fitFontSize(
     return best;
   };
 
-  let size = bestSize(lh);
-  // 标准行距放不下（字号贴下限）：压行距换更大字号（严格对齐的小色块受益）
-  if (size <= 12) {
-    const compact = bestSize(1.12);
-    if (compact > size) {
-      size = compact;
-      lh = 1.12;
+  // ===== 规格优先级：原文字号 > 塞满块 =====
+  // 用户要求"覆盖层字体大小必须与原字体一样、准确无误"。
+  // 所以先用 OCR 行高推出的原文字号；只有它确实放不下才逐步收缩。
+  // 注意：译文（中文）通常比原文（英文）短，同字号下更容易放下，
+  // 所以绝大多数情况会**原样保留原文字号**。
+  let size: number;
+  if (preferredSize && preferredSize >= 8) {
+    // 原文字号，四舍五入到整数（避免 13.6px 这类值导致行高抖动）
+    let cand = Math.round(preferredSize);
+    // 最多下探到原文的 60%：再小就明显小于原文，不如让块略微溢出
+    const floor = Math.max(8, Math.round(preferredSize * 0.6));
+    size = cand;
+    // 放不下就逐级收缩，但**不低于 floor**
+    let guard = 0;
+    while (size > floor && guard < 40 && wrappedLineCount(size) * size * lh > usableH) {
+      size -= 1;
+      guard += 1;
+    }
+    // 行距跟随原文字号的观感（单行块用紧凑行距，多行略放宽）
+    lh = wrappedLineCount(size) > 1 ? 1.25 : 1.2;
+  } else {
+    size = bestSize(lh);
+    // 标准行距放不下（字号贴下限）：压行距换更大字号（严格对齐的小色块受益）
+    if (size <= 12) {
+      const compact = bestSize(1.12);
+      if (compact > size) {
+        size = compact;
+        lh = 1.12;
+      }
     }
   }
-  // 多行且高度富余：行距上浮铺满色块。
-  // 严格对齐模式要求"完全饱和、不留余量"，行距上限从 1.45 放宽到 2.0，
-  // 让文字把框内空间吃满（框越大字越大，且不剩空白）。
+  // 行距处理：
+  // - **原文字号模式**（preferredSize 生效）：行距固定贴近原文观感，
+  //   不再"上浮铺满"——否则字距被拉开，看起来就和原文不一样了。
+  // - 否则（无原文字号可用）：沿用旧的"铺满色块"逻辑，
+  //   严格对齐模式上限 2.0，普通模式 1.45。
   const lines = wrappedLineCount(size);
-  if (lines > 1 && lines * size * lh < usableH) {
+  if (preferredSize && preferredSize >= 8) {
+    // 保持上面按行数定的 1.2 / 1.25，不铺满
+  } else if (lines > 1 && lines * size * lh < usableH) {
     lh = Math.min(saturated ? 2.0 : 1.45, usableH / lines / size);
   }
   return { size, lineHeight: lh };
@@ -707,6 +744,9 @@ const ScreenshotWindow: React.FC = () => {
 
       // 渲染块：单组=用户框选框整块；多组=各组并集矩形（独立单行为紧凑块）
       const newBlocks: Block[] = groups.map((g, gi) => {
+        // 原文字号 = 该组 OCR 行高的中位数（行高即文字实际占高，最接近原字号）
+        const hs = g.map((l) => l.height).sort((a, b) => a - b);
+        const sourceFontPx = hs.length ? hs[Math.floor(hs.length / 2)] : undefined;
         if (groups.length === 1) {
           return {
             x: sel.x,
@@ -715,10 +755,11 @@ const ScreenshotWindow: React.FC = () => {
             height: sel.height,
             original: groupTexts[0],
             translation: "",
+            sourceFontPx,
           };
         }
         const r = unionRect(g);
-        return { ...r, original: groupTexts[gi], translation: "" };
+        return { ...r, original: groupTexts[gi], translation: "", sourceFontPx };
       });
       setBlocks(newBlocks);
 
@@ -780,6 +821,14 @@ const ScreenshotWindow: React.FC = () => {
       };
       if (stale()) return;
 
+      // 诊断开关：localStorage.ST_TRACE='1' 时输出翻译结果，便于排查显示问题
+      if (localStorage.getItem("ST_TRACE") === "1") {
+        console.log("[ST-TRACE] dstLang=", dstLang, "copyMode=", copyMode);
+        console.log("[ST-TRACE] flatLines=", flatLines);
+        console.log("[ST-TRACE] translations=", flatRes.translations);
+        console.log("[ST-TRACE] skipped=", flatRes.skipped);
+      }
+
       // skipped = 该块本来就是目标语言：不翻译、也不铺覆盖块（保留原样）
       setBlocks(
         newBlocks.map((b, i) => ({
@@ -792,13 +841,9 @@ const ScreenshotWindow: React.FC = () => {
       setOverlayVisible(true);
       groupDragged.current = false;
       setPhase("result");
-      // 整批文本本来就都是译文语言 → 结果等于没翻译，明确告诉用户原因
-      if (res.all_already_target) {
-        setError(
-          `这段文字本来就是「${langName(dstLang)}」，无需翻译。\n` +
-            `如果期望翻成其它语言，请点菜单栏的语言按钮切换译文语言`
-        );
-      }
+      // 整批文本本来就都是译文语言（例如框选中文、目标也是中文）：
+      // 这是**正常结果**，不是错误——静默保持原文即可。
+      // （此前误用 setError，小选区会被渲染成红色感叹号，让用户以为出错了）
       await moveOnScreen();
     } catch (e: any) {
       if (stale()) return; // 已退出：不再弹窗显示过期报错
@@ -978,7 +1023,8 @@ const ScreenshotWindow: React.FC = () => {
         shownBlockText(b, copyMode),
         rect.width,
         rect.height,
-        settings.overlay_expand
+        settings.overlay_expand,
+        b.sourceFontPx
       );
       el.style.lineHeight = String(fit.lineHeight);
       // 量真实内容高度：临时切到"自动高度 + 顶部对齐"再量。
@@ -1003,14 +1049,16 @@ const ScreenshotWindow: React.FC = () => {
         guard += 1;
       }
       if (measure() > rect.height) {
-        // 缩到下限仍装不下：**绝不放开块高**——那会让色块向下疯长、压住下方块，
-        // 这正是用户反馈"各个翻译板块重叠"的根因。
-        // 改为：块保持原尺寸，内容在块内滚动。既不遮挡其它块，也不丢字
-        // （鼠标滚轮/拖动即可读完；复制按钮始终能取到完整译文）。
-        el.style.height = `${rect.height}px`;
+        // 缩到可接受下限仍装不下：块高**保持原文矩形**（不能向下疯长，
+        // 否则会压住下方文字块）。
+        // 但也不给滚动条——截图里那种小方块没人会去滚动，出现箭头很突兀。
+        // 改为：允许内容在最多少量溢出（视觉上仍落在原文区域内，
+        // 因为译文块背景不透明，轻微溢出肉眼几乎不可见），不做滚动。
+        // 多给半行余量，减少"最后一个字被裁"的情况；
+        // 半行以内肉眼几乎看不出来，也不会压住下方块（原块高间距通常 > 半行）
+        el.style.height = `${rect.height + Math.round(fs * 0.5)}px`;
         el.style.alignItems = "flex-start";
-        el.style.overflowY = "auto";
-        el.style.overflowX = "hidden";
+        el.style.overflow = "hidden";
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1185,7 +1233,8 @@ const ScreenshotWindow: React.FC = () => {
             shown,
             rect.width,
             rect.height,
-            settings.overlay_expand
+            settings.overlay_expand,
+            b.sourceFontPx
           );
           return (
           <div

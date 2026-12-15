@@ -12,9 +12,9 @@
 
 | 下载哪个 | 适合谁 | 说明 |
 |---|---|---|
-| **`Smart-Translator_0.4.20_x64-setup.exe`** | 大多数人 | 安装包，自动装好依赖、创建开始菜单和桌面快捷方式 |
-| `Smart-Translator_0.4.20_x64_en-US.msi` | 需要 MSI 部署 | 同上，企业分发常用格式 |
-| `Smart-Translator_0.4.20_x64_green.zip` | 不想安装 | 解压即用，配置和模型都放在同一个文件夹里，删文件夹=彻底卸载 |
+| **`Smart-Translator_0.4.25_x64-setup.exe`** | 大多数人 | 安装包，自动装好依赖、创建开始菜单和桌面快捷方式 |
+| `Smart-Translator_0.4.25_x64_en-US.msi` | 需要 MSI 部署 | 同上，企业分发常用格式 |
+| `Smart-Translator_0.4.25_x64_green.zip` | 不想安装 | 解压即用，配置和模型都放在同一个文件夹里，删文件夹=彻底卸载 |
 
 **绿色版注意**：解压后 **`onnxruntime.dll` 必须和 `smart-translator.exe` 待在同一个目录**，删掉它程序无法启动（离线翻译和本地 OCR 依赖这个推理库）。
 
@@ -143,7 +143,7 @@
 
 ## 版本
 
-当前 **v0.4.20**。完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+当前 **v0.4.25**。完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 - [下载最新版](https://github.com/lugaoyu2005/smart-translator/releases)
 - [快速启动指南](快速启动指南.md)（含更多细节）

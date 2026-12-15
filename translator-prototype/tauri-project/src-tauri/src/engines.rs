@@ -1516,6 +1516,17 @@ impl TranslationManager {
                 } else {
                     from
                 };
+                // ST_DEBUG_TRANSLATE=1：记录**实际发出**的参数（排查用）
+                if std::env::var("ST_DEBUG_TRANSLATE").ok().as_deref() == Some("1") {
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true).append(true)
+                        .open(std::env::temp_dir().join("st-translate-trace.log"))
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(f, "[req] from={line_from} to={to} line={}",
+                            all_lines[i].chars().take(60).collect::<String>());
+                    }
+                }
                 outs[i] = engine.translate(&all_lines[i], line_from, to).await?;
             }
         }

@@ -435,6 +435,9 @@ pub async fn translate_lines(
     if pending.is_empty() && !processed.is_empty() {
         skipped.iter_mut().for_each(|v| *v = false);
         for i in 0..processed.len() {
+            // 目标语种重算：不能沿用被跳过时的值（那些行本来就是目标语言，
+            // 沿用会导致"中文再翻成中文"这种无意义请求）
+            targets[i] = resolve_target_lang(&processed[i], "auto", &settings.bilingual_pair);
             pending.push(i);
         }
     }
@@ -528,6 +531,144 @@ mod tests {
 
     /// 诊断：用用户实际截图里的文本验证语言决策（v0.4.22 报告"英文块没被翻译"）
     #[test]
+
+
+
+    /// 端到端模拟 translate_lines 的完整决策（不依赖网络）：
+    /// 用图片 1 的真实文本，检查 pending/skipped/targets 三个数组。
+    #[test]
+    fn diag_translate_lines_decision_trace() {
+        let lines = vec![
+            "Tektopia Harvestcraft Compat",
+            "其他 this mod makes it so the tektopians eat the food",
+            "7年前",
+            "Tektopia Tinker",
+            "46108",
+        ];
+        let to = "zh";
+        let processed: Vec<String> = lines.iter().map(|l| crate::engines::preprocess_text(l)).collect();
+        println!("[tr] processed = {:?}", processed);
+
+        let mut skipped = vec![false; processed.len()];
+        let mut pending = Vec::new();
+        let mut targets = Vec::new();
+        for (i, line) in processed.iter().enumerate() {
+            let tgt = to.to_string();
+            let pure = is_pure_lang(line, &tgt);
+            if pure { skipped[i] = true; targets.push(tgt); continue; }
+            targets.push(tgt);
+            pending.push(i);
+        }
+        println!("[tr] targets = {:?}", targets);
+        println!("[tr] skipped = {:?}", skipped);
+        println!("[tr] pending = {:?}", pending);
+        for (i, l) in processed.iter().enumerate() {
+            println!("[tr] #{} skip={} {:?}", i, skipped[i], l);
+        }
+    }
+
+
+
+    /// 检查 preprocess_text 对真实 OCR 文本的改写效果
+    /// （若它把文本改坏，引擎就翻不对，这是隐藏风险）
+    #[test]
+    fn diag_preprocess_effect() {
+        let samples = [
+            "Tektopia Harvestcraft Compat",
+            "其他 this mod makes it so the tektopians eat the food",
+            "其他This mod that adds a village recycler for TekTopia.",
+            "冒险 实用 游戏机制A collection of fixes and addons to the tektopia mod.",
+            "MiniMap test",
+            "7年前",
+        ];
+        for s in samples {
+            let out = crate::engines::preprocess_text(s);
+            let changed = out != s;
+            println!("[pp] {} {:?}\n      -> {:?}", if changed {"⚠️改"} else {" 不变"}, s, out);
+        }
+    }
+
+    /// 端到端：模拟前端真实调用，验证 translate_lines 返回的 translations 数组。
+    /// 与 diag_e2e_real_translate 不同，这里走的是**完整的前端路径**：
+    /// 逐行展开 → translate → 按组拼回。
+    #[ignore]
+    #[test]
+    fn diag_e2e_lines_array() {
+        let settings = crate::system::load_settings();
+        // 模拟前端 groupTexts（图片 1 的真实分组）
+        let group_texts: Vec<String> = vec![
+            "Tektopia Harvestcraft Compat\n其他 this mod makes it so the tektopians eat the food from harvestcraft\n7年前".into(),
+            "Tektopia Tinker\n其他 This mod that adds a village tinker for TekTopia.\n46108".into(),
+        ];
+        // 前端逻辑：逐行展开
+        let mut flat: Vec<String> = Vec::new();
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        for g in &group_texts {
+            let parts: Vec<&str> = g.split('\n').collect();
+            spans.push((flat.len(), parts.len()));
+            for p in parts { flat.push(p.to_string()); }
+        }
+        println!("[arr] flat = {:?}", flat);
+        println!("[arr] spans = {:?}", spans);
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut mgr = build_manager(&settings);
+            match mgr.translate_batch_with("百度翻译", &flat, "auto", "zh").await {
+                Ok((outs, used)) => {
+                    println!("[arr] 引擎={used}  返回行数={}", outs.len());
+                    for (i, o) in outs.iter().enumerate() {
+                        println!("[arr] #{} {:?} -> {:?}", i, flat[i], o);
+                    }
+                    // 前端拼回
+                    let mut rebuilt: Vec<String> = Vec::new();
+                    for (start, count) in &spans {
+                        let seg: Vec<String> = outs[*start..(*start + *count).min(outs.len())].to_vec();
+                        rebuilt.push(seg.join("\n"));
+                    }
+                    println!("[arr] === 前端最终显示的 blocks[i].translation ===");
+                    for (i, r) in rebuilt.iter().enumerate() {
+                        println!("[arr] block[{}] = {:?}", i, r);
+                    }
+                }
+                Err(e) => println!("[arr] ❌ {e}"),
+            }
+        });
+    }
+
+    /// 端到端：走真实引擎链路（build_manager + translate_batch），
+    /// 用图片 1 的真实 OCR 文本验证是否真的翻成中文。
+    /// 需网络 + 已配置百度密钥，默认 ignored。
+    #[ignore]
+    #[test]
+    fn diag_e2e_real_translate() {
+        std::env::set_var("ST_DEBUG_TRANSLATE", "1");
+        let settings = crate::system::load_settings();
+        println!("[e2e] current_engine={:?} direction={:?}", settings.current_engine, settings.default_translation_direction);
+        let lines: Vec<String> = vec![
+            "Tektopia Harvestcraft Compat".into(),
+            "其他 this mod makes it so the tektopians from tektopia eat the food from harvestcraft".into(),
+            "Tektopia Tinker".into(),
+            "其他 This mod that adds a village tinker for TekTopia.".into(),
+            "其他This mod that adds a village recycler for TekTopia.".into(),
+            "冒险 实用 游戏机制A collection of fixes and addons to the tektopia mod.".into(),
+        ];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut mgr = build_manager(&settings);
+            match mgr.translate_batch_with("百度翻译", &lines, "auto", "zh").await {
+                Ok((outs, used)) => {
+                    println!("[e2e] 引擎={used}");
+                    for (i, o) in outs.iter().enumerate() {
+                        let src = &lines[i];
+                        let changed = o.trim() != src.trim();
+                        println!("[e2e] #{} {} {:?}\n        -> {:?}", i, if changed {"✅翻"} else {"⚠️未变"}, src, o);
+                    }
+                }
+                Err(e) => println!("[e2e] ❌ 失败: {e}"),
+            }
+        });
+    }
 
     /// 诊断：模拟截图翻译的真实入参，看 translate_lines 的分组/跳过是否正确
     #[test]

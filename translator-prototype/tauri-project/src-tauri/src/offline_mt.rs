@@ -1548,7 +1548,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_offline_mt_en2zh() {
-        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "target/mt-models");
+        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "../../../../models/mt");
         let engine = OfflineMtEngine::new();
         let t0 = std::time::Instant::now();
         let out = engine.translate("Hello world, this is a test.", "en", "zh").await.unwrap();
@@ -1599,7 +1599,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_offline_mt_zh2en() {
-        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "target/mt-models");
+        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "../../../../models/mt");
         let engine = OfflineMtEngine::new();
         let out = engine.translate("今天天气真好，我们去公园散步吧。", "zh", "en").await.unwrap();
         println!("[offline-mt] zh→en: {out}");
@@ -1610,7 +1610,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_offline_mt_ja2zh_pivot() {
-        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "target/mt-models");
+        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "../../../../models/mt");
         let engine = OfflineMtEngine::new();
         let out = engine.translate("私は猫が好きです。", "ja", "zh").await.unwrap();
         println!("[offline-mt] ja→zh (pivot): {out}");
@@ -1621,7 +1621,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_offline_mt_long_text() {
-        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "target/mt-models");
+        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "../../../../models/mt");
         let engine = OfflineMtEngine::new();
         // 80 句 ≈ 550+ token，超过 MAX_SRC_TOKENS(500)，应分块翻译
         let text = "The weather is nice today. ".repeat(80);
@@ -1635,7 +1635,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_nllb_debug_greedy() {
-        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "target/mt-models");
+        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "../../../../models/mt");
         ensure_nllb_model().await.unwrap();
         let dir = models_root().join(NLLB_REPO.replace('/', "_"));
         let pair = get_pair_cached(NLLB_REPO, &dir, ModelKind::Nllb200).unwrap();
@@ -1691,7 +1691,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_offline_mt_nllb_sentence() {
-        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "target/mt-models");
+        std::env::set_var("SMART_TRANSLATOR_MODELS_DIR", "../../../../models/mt");
         let engine = OfflineMtEngine::with_model("nllb-200");
         let out = engine
             .translate("The weather is nice today.", "en", "zh")
